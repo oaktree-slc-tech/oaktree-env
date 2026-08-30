@@ -354,10 +354,10 @@ Then, outside these files:
    `manage.py` lets you choose the id; services created from the admin panel get a random
    string instead, which then belongs in `SONADOR_SERVICE_CLIENT_ID`.
 
-2. **Enable OIDC and register the callback**, exactly:
+2. **Enable OIDC and register the callback**, exactly — including the query string:
 
    ```
-   https://airflow.example.com/auth/oauth-authorized/sonador
+   https://airflow.example.com/auth/oauth-authorized/sonador?provider=sonador
    ```
 
    `sonador_auth.py` refuses to import unless the service has `openid_allow_auth` set, so the
@@ -474,13 +474,15 @@ https://airflow.example.com/auth/oauth-authorized/sonador?provider=sonador
 ```
 
 `SonadorAuthOAuthView.oauth_authorized` is exposed at a static path rather than stock FAB's
-`/oauth-authorized/<provider>`, so `url_for` appends the provider as a query argument. Despite
-the "must match exactly" wording in `docker/airflow/README.md`, Sonador accepts this: its
-authorize endpoint returns `302` for both the bare and the `?provider=` form, and `403` for a
-host that is not registered.
+`/oauth-authorized/<provider>`, so `url_for` appends the provider as a query argument. As of
+WgtAuth 0.3, Sonador compares the requested `redirect_uri` against the registration exactly —
+scheme, host, port, path, and query byte-for-byte — so the registered callback must include
+`?provider=sonador`. A bare registration (no query) is refused at the authorize endpoint before
+login starts. The same value is sent again at token exchange, where it is also required.
 
 If Airflow is reachable on more than one hostname, each one needs its own callback entry — the
-`redirect_uri` is built from the incoming `X-Forwarded-Host`.
+`redirect_uri` is built from the incoming `X-Forwarded-Host`. Entries are newline-separated,
+and a single malformed line disables every entry in the field.
 
 ## Troubleshooting
 

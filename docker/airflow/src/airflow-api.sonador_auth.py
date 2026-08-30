@@ -27,7 +27,7 @@ from airflow.providers.fab.auth_manager.security_manager.override import FabAirf
 from airflow.exceptions import AirflowException
 
 from flask import abort as flash_abort, request as flask_request, make_response as flask_make_response, \
-    redirect as flask_redirect
+    redirect as flask_redirect, url_for as flask_url_for
 from flask_appbuilder.views import expose
 from flask_appbuilder.security.views import AuthOAuthView
 from flask_appbuilder.const import AUTH_OAUTH
@@ -122,17 +122,16 @@ class SonadorAuthOAuthView(AuthOAuthView):
             5. Redirect to the index             
         '''
         auth_code = flask_request.args.get('code')
-        state = flask_request.args.get('state')
-        nonce = flask_request.args.get('nonce')
-
-        logger.warn('oAuth request parameters: auth-code=%s state=%s nonce=%s' % (auth_code, state, nonce))
 
         if not auth_code:
             raise ValueError('Invalid OpenID request structure, Unable to retrieve authorization code')
 
-        # Exchange code for authorization token
+        # Exchange code for authorization token. Sonador binds the code to the callback it
+        # was issued against, so the exchange must present the same redirect_uri that FAB
+        # sent at authorization (url_for reproduces it, including the ?provider=sonador query).
         _token = SONADOR_DATA_SERVICE.oidc_fetch_authtoken(auth_code, rdata={
             'scope': SONADOR_SERVICE_OPENID_SCOPE,
+            'redirect_uri': flask_url_for('.oauth_authorized', provider='sonador', _external=True),
         })
 
         # Stash token so that it is available for SecurityManager to use.

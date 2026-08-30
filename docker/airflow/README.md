@@ -40,13 +40,13 @@ python3 manage.py data-service create --service airflow --service-description "S
 
 **Step 3: Enable OpenID authentication and add callback URLs.**
 
-Because OpenID Connect SSO cannot be enabled from `manage.py data-service`, after creating the service log into the Data Service admin and select the service created in Step 2. Click on the "Allow OIDC Auth" and then add the service's token URL to the "Callback URL" box. _The callback URL used for redirect must match exactly. For deployments with multiple fully qualified DNS (FQDN), multiple callback URLs can be added (one per line)._
+Because OpenID Connect SSO cannot be enabled from `manage.py data-service`, after creating the service log into the Data Service admin and select the service created in Step 2. Click on the "Allow OIDC Auth" and then add the service's token URL to the "Callback URL" box. _The callback URL used for redirect must match exactly — byte-for-byte, including the `?provider=sonador` query string that Airflow appends. For deployments with multiple fully qualified DNS (FQDN), multiple callback URLs can be added (one per line); a single malformed line disables every entry in the field._
 
-The callback URL for Sentido will have the form: `{scheme}://{domain}:{port}/auth/oauth-authorized/sonador`. Examples URLs:
-* local deployment: `http://localhost:8060/auth/oauth-authorized/sonador`
+The callback URL for Sentido will have the form: `{scheme}://{domain}:{port}/auth/oauth-authorized/sonador?provider=sonador`. Examples URLs:
+* local deployment: `http://localhost:8060/auth/oauth-authorized/sonador?provider=sonador`
 * production deployment
-  - standard port (443): `https://airflow.example.com/auth/oauth-authorized/sonador`
-  - custom port (8060): `https://airflow.example.com:8060/auth/oauth-authorized/sonador`
+  - standard port (443): `https://airflow.example.com/auth/oauth-authorized/sonador?provider=sonador`
+  - custom port (8060): `https://airflow.example.com:8060/auth/oauth-authorized/sonador?provider=sonador`
 
 
 ### Configure Environment Variables
