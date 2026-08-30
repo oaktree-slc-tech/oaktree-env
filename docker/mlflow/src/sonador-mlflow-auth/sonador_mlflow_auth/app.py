@@ -326,9 +326,11 @@ def sonador_oauth_authorized():
                 '<a href="%s">Retry login</a>.' % ROUTE_LOGIN,
             status=400)
 
-    # Exchange code for authorization token
+    # Exchange code for authorization token. Sonador binds the code to the callback it was
+    # issued against, so the exchange must present the same redirect_uri sent at authorization.
     _token = SONADOR_DATA_SERVICE.oidc_fetch_authtoken(auth_code, rdata={
         'scope': SONADOR_SERVICE_OPENID_SCOPE,
+        'redirect_uri': sonador_redirect_url(),
     })
 
     _sonador_authtoken = _token.get('token')
