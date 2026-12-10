@@ -1,0 +1,11 @@
+{
+  "_comment": "Queued object removal on orthanc-s3 (optional; needs an orthanc-s3 build with oak-tree/medical-imaging/orthanc-s3#5, Orthanc 1.13.0, the PostgreSQL index plugin 10.0, and a bucket that has never been versioned). After every instance has restarted with it, bootstrap the pacing token once: POST /s3/deferred-delete/pacing/bootstrap {}. Combine with deletion-jobs.orthanc-s3.json for both parts.",
+  "S3": {
+    "deferred_delete": true,
+    "deferred_delete_drain": true,
+    "deferred_delete_batch_size": 1000,
+    "deferred_delete_throttle_ms": 1000,
+    "deferred_delete_max_attempts": 10,
+    "deferred_delete_request_timeout": 30
+  }
+}

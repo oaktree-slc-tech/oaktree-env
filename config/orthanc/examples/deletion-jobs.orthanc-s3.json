@@ -1,0 +1,31 @@
+{
+  "_comment": "Deletion jobs with orthanc-s3 (the S3 section of the reference configuration). Every instance gets the same sections. See config/orthanc/deferred-deletion.md.",
+  "Sonador": {
+    "DeferredDelete": {
+      "Enable": true,
+      "Worker": "inprocess",
+      "StepBudgetMs": 2000,
+      "ThrottleMs": 1000,
+      "MaxRunningJobs": 1,
+      "MaxOpenJobs": 100,
+      "MaxJobAgeSeconds": 604800,
+      "OwnershipSeconds": 60,
+      "BarrierRefreshSeconds": 10,
+      "BarrierMaxAgeSeconds": 30,
+      "MaxPendingObjects": 1000000,
+      "MaxStepInstances": 50,
+      "PurgeGraceSeconds": 900,
+      "StorageMaxAttempts": 10
+    },
+    "Storage": {
+      "ThrottleMs": 200,
+      "ReadThrottleMs": 20,
+      "RequestTimeoutSeconds": 30,
+      "SelfCheckSeconds": 300,
+      "ReconcileMinimumAgeSeconds": 86400
+    }
+  },
+  "PostgreSQL": {
+    "TransactionMode": "ReadCommitted"
+  }
+}

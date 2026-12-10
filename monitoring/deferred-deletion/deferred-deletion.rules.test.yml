@@ -1,0 +1,784 @@
+# promtool tests for deferred-deletion.rules.yml: for each alert, input that produces its condition
+# (the alert fires), and input without it or without its agreed limit (the alert stays silent); then
+# two imaging servers with different limits, two exporters for one server, and the never-granted queue.
+#     promtool test rules deferred-deletion.rules.test.yml
+rule_files:
+- deferred-deletion.rules.yml
+evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: sonador_deferred_source_up{source="guard",outcome="failed",server="pacs-1"}
+    values: '0x60'
+  - series: sonador_deferred_source_up{source="queue",outcome="absent",server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorDeferredMonitoringFailing
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        source: guard
+        server: pacs-1
+      exp_annotations:
+        summary: The exporter cannot read guard of pacs-1; the alerts that depend on it cannot fire.
+        recovery: 'Read the exporter log for the answer (401/403: the token is not an administrator attached to the imaging server; 5xx: the plugin; 404 for an expected part: the part is not configured).
+          For the database, check --database-url and its read access.'
+- interval: 1m
+  input_series:
+  - series: sonador_deferred_source_up{source="queue",outcome="absent",server="pacs-1"}
+    values: 1x60
+  - series: sonador_deferred_source_up{source="guard",outcome="ok",server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorDeferredMonitoringFailing
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_deferred_source_complete{source="deletion_jobs",server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorDeferredMonitoringIncomplete
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        source: deletion_jobs
+        server: pacs-1
+      exp_annotations:
+        summary: 'The deletion_jobs figures of pacs-1 are not complete: a list reached its cap of 1000, or the guard counts more open jobs than the list returned.'
+        recovery: Give the exporter --database-url (read only) for exact late-step records and ages. More than 1000 open jobs is more than one list answer holds; compare the count with MaxOpenJobs and check
+          why jobs do not close.
+- interval: 1m
+  input_series:
+  - series: sonador_deferred_source_complete{source="deletion_jobs",server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorDeferredMonitoringIncomplete
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_storage_provider_active{hostname="a",epoch="e1",server="pacs-1"}
+    values: 1x60
+  - series: sonador_storage_provider_active{hostname="b",epoch="e2",server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SonadorStorageProviderInactive
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        hostname: b
+        server: pacs-1
+      exp_annotations:
+        summary: The storage provider is inactive on an instance; deferred requests and reconciliation are refused.
+        recovery: Read Reason on GET /sonador/storage for the instance (hybrid mode, two or no storage sections, an unknown naming option, a failed self-check). Correct its configuration or the store, and
+          confirm Active on every instance.
+- interval: 1m
+  input_series:
+  - series: sonador_storage_provider_active{hostname="a",epoch="e1",server="pacs-1"}
+    values: 1x60
+  - series: sonador_storage_provider_active{hostname="b",epoch="e2",server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SonadorStorageProviderInactive
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_storage_identities_distinct{server="pacs-1"}
+    values: 2x60
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SonadorStorageIdentitiesDisagree
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        server: pacs-1
+      exp_annotations:
+        summary: Instances report different storage identities; deferred requests are refused and work bound to a store may wait.
+        recovery: Compare Instances on GET /sonador/storage. Configure every instance for the same store; if the store was changed with work open, follow "Changing the store" in deferred-deletion.md.
+- interval: 1m
+  input_series:
+  - series: sonador_storage_identities_distinct{server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SonadorStorageIdentitiesDisagree
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_storage_intervals_agree{server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorPacingIntervalsDisagree
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: Instances are configured with different provider pacing intervals; the largest is in force.
+        recovery: Set Sonador.Storage ThrottleMs and ReadThrottleMs to the same values on every instance.
+- interval: 1m
+  input_series:
+  - series: sonador_storage_intervals_agree{server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorPacingIntervalsDisagree
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_jobs_waiting{reason="storage-identity",server="pacs-1"}
+    values: 1x60
+  - series: sonador_deletion_jobs_waiting{reason="guard",server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorDeferredWorkWaitingForStore
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: A deletion job or a reconciliation report waits because no live worker is configured for its store.
+        recovery: Read Waiting on the job (GET /sonador/deletions) or the report. Give an instance that runs the worker the store the work is bound to (Storage.Identity), let the work end, and resume a
+          stopped report with POST /sonador/storage/reconcile/{id}/resume.
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_jobs_waiting{reason="storage-identity",server="pacs-1"}
+    values: '0x60'
+  - series: sonador_reconcile_runs{state="finished",reason="",server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorDeferredWorkWaitingForStore
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_jobs_failed{state="failed-retryable",reason="storage-slow",server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: SonadorDeletionJobStoppedSlowStore
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: A deletion job stopped because three one-instance steps in a row overran StepBudgetMs.
+        recovery: The store is too slow for deletion jobs on a serving instance. Check the store, then retry the job; if it recurs, run deletion jobs on a dedicated worker instance or use queued object
+          removal (orthanc-s3).
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_jobs_failed{state="failed-retryable",reason="native-delete",server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: SonadorDeletionJobStoppedSlowStore
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_queue_length{server="pacs-1"}
+    values: 5000x60
+  - series: sonador_deferred_limit{name="max_queue_length",server="pacs-1"}
+    values: 1000x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorQueueLengthHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: The queue of queued object removal is longer than the agreed limit.
+        recovery: Check that a draining instance is up (deferred_delete_drain), that the pacing token exists (PacingBootstrapped) and that requests succeed (ConsecutiveRequestFailures). If removals arrive
+          faster than the interval allows, review deferred_delete_throttle_ms.
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_queue_length{server="pacs-1"}
+    values: 5000x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorQueueLengthHigh
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_oldest_entry_age_seconds{server="pacs-1"}
+    values: 7200x60
+  - series: sonador_deferred_limit{name="max_queue_entry_age_seconds",server="pacs-1"}
+    values: 3600x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorQueueEntryOld
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: The oldest entry of the queue is older than the agreed limit.
+        recovery: As for SonadorQueueLengthHigh. An entry for another bucket or endpoint is held, not removed (s3_deferred_delete_foreign_entries).
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_oldest_entry_age_seconds{server="pacs-1"}
+    values: 600x60
+  - series: sonador_deferred_limit{name="max_queue_entry_age_seconds",server="pacs-1"}
+    values: 3600x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorQueueEntryOld
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_seconds_since_grant{server="pacs-1"}
+    values: 900x60
+  - series: s3_deferred_delete_granted{server="pacs-1"}
+    values: 1x60
+  - series: s3_deferred_delete_queue_length{server="pacs-1"}
+    values: 10x60
+  - series: s3_deferred_delete_paced{server="pacs-1"}
+    values: 1x60
+  - series: s3_deferred_delete_pacing_bootstrapped{server="pacs-1"}
+    values: 1x60
+  - series: sonador_deferred_limit{name="max_grant_gap_seconds",server="pacs-1"}
+    values: 300x60
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SonadorPacingGrantStalled
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        server: pacs-1
+      exp_annotations:
+        summary: 'No pacing grant for longer than the agreed limit while the queue holds entries (with no grant recorded yet: the oldest entry is older than the limit).'
+        recovery: 'A lost token is replaced after deferred_delete_pacing_recovery. If PacingBootstrapped is false, bootstrap it (POST /s3/deferred-delete/pacing/bootstrap {}). If the token or the permit
+          was lost during a recovery, replace both with {"Replace": true}.'
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_seconds_since_grant{server="pacs-1"}
+    values: 900x60
+  - series: s3_deferred_delete_queue_length{server="pacs-1"}
+    values: '0x60'
+  - series: s3_deferred_delete_paced{server="pacs-1"}
+    values: 1x60
+  - series: s3_deferred_delete_pacing_bootstrapped{server="pacs-1"}
+    values: 1x60
+  - series: sonador_deferred_limit{name="max_grant_gap_seconds",server="pacs-1"}
+    values: 300x60
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SonadorPacingGrantStalled
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_paced{server="pacs-1"}
+    values: 1x60
+  - series: s3_deferred_delete_pacing_bootstrapped{server="pacs-1"}
+    values: '0x60'
+  - series: s3_deferred_delete_granted{server="pacs-1"}
+    values: '0x60'
+  - series: s3_deferred_delete_queue_length{server="pacs-1"}
+    values: 10x60
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorPacingNotBootstrapped
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        server: pacs-1
+      exp_annotations:
+        summary: Queued object removal runs in paced mode with entries queued, but the pacing token was never created; nothing drains.
+        recovery: 'Create the token once for the deployment: POST /s3/deferred-delete/pacing/bootstrap {}.'
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_paced{server="pacs-1"}
+    values: 1x60
+  - series: s3_deferred_delete_pacing_bootstrapped{server="pacs-1"}
+    values: '0x60'
+  - series: s3_deferred_delete_queue_length{server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorPacingNotBootstrapped
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_recoveries{server="pacs-1"}
+    values: 0x10 1x50
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorPacingTokenRecovered
+    exp_alerts:
+    - exp_labels:
+        severity: info
+        server: pacs-1
+      exp_annotations:
+        summary: A drainer replaced a lost pacing token.
+        recovery: None needed if draining resumed. Find the instance that held the token in the log and confirm it has stopped; it is listed in DisplacedHolders until its request returns.
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_recoveries{server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorPacingTokenRecovered
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_displaced_holders{server="pacs-1"}
+    values: 1x90
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: SonadorDisplacedHolderOutstanding
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: A process stopped while holding the pacing token is still listed; it may send one request when it resumes.
+        recovery: 'Confirm the process is gone, then clear its record with POST /s3/deferred-delete/pacing/holders/clear {"Processes": [...]}.'
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_displaced_holders{server="pacs-1"}
+    values: '0x90'
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: SonadorDisplacedHolderOutstanding
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_pacing_bootstrapped{server="pacs-1"}
+    values: 1x60
+  - series: s3_deferred_delete_recovery_permit{server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorRecoveryPermitMissing
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        server: pacs-1
+      exp_annotations:
+        summary: The recovery permit of the pacing token is missing; a lost token would not be replaced automatically.
+        recovery: 'Replace the token and the permit with POST /s3/deferred-delete/pacing/bootstrap {"Replace": true}.'
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_pacing_bootstrapped{server="pacs-1"}
+    values: '0x60'
+  - series: s3_deferred_delete_recovery_permit{server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorRecoveryPermitMissing
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_consecutive_request_failures{server="pacs-1"}
+    values: 20x60
+  - series: sonador_deferred_limit{name="max_consecutive_request_failures",server="pacs-1"}
+    values: 5x60
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorDeleteRequestsFailing
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        server: pacs-1
+      exp_annotations:
+        summary: DeleteObjects requests fail one after another; the queue does not drain.
+        recovery: Read LastRequestError on GET /s3/deferred-delete/status. Check the bucket, the endpoint and the credential (s3:DeleteObject).
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_consecutive_request_failures{server="pacs-1"}
+    values: 2x60
+  - series: sonador_deferred_limit{name="max_consecutive_request_failures",server="pacs-1"}
+    values: 5x60
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorDeleteRequestsFailing
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_failed{server="pacs-1"}
+    values: 3x60
+  - series: sonador_deferred_limit{name="max_failed_keys",server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorFailedKeys
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: Keys have failed permanently and stay in the bucket.
+        recovery: 'Check them with POST /s3/deferred-delete/keys/status, fix the cause (permissions, object lock), and return them with POST /s3/deferred-delete/failed/retry. A failed object stays in the
+          bucket until its cause is fixed. Storage reconciliation does not remove it on its own: an administrator has to request a report and confirm its removal, the object must meet the minimum age, the
+          removal can fail for the same cause, and the result has to be checked on the report.'
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_failed{server="pacs-1"}
+    values: '0x60'
+  - series: sonador_deferred_limit{name="max_failed_keys",server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorFailedKeys
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_jobs_open{server="pacs-1"}
+    values: 150x60
+  - series: sonador_deferred_limit{name="max_open_jobs",server="pacs-1"}
+    values: 100x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorOpenDeletionJobsHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: More deletion jobs are open than the agreed limit.
+        recovery: Check that a worker runs (Waiting) and that jobs progress; pause new deferred requests by lowering MaxOpenJobs if needed.
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_jobs_open{server="pacs-1"}
+    values: 150x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorOpenDeletionJobsHigh
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_job_oldest_age_seconds{server="pacs-1"}
+    values: 90000x60
+  - series: sonador_deferred_limit{name="max_job_age_seconds",server="pacs-1"}
+    values: 86400x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorDeletionJobOld
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: The oldest open deletion job is older than the agreed limit.
+        recovery: Read the job's State, Waiting, ErrorDescription and Holds. Resume, retry or resolve it; a job that keeps refusing uploads for its resource has to reach purged or be cancelled.
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_job_oldest_age_seconds{server="pacs-1"}
+    values: 100x60
+  - series: sonador_deferred_limit{name="max_job_age_seconds",server="pacs-1"}
+    values: 86400x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorDeletionJobOld
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_hold_oldest_age_seconds{server="pacs-1"}
+    values: 7200x60
+  - series: sonador_deferred_limit{name="max_hold_age_seconds",server="pacs-1"}
+    values: 3600x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorTakeoverHoldOld
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: A takeover hold whose former worker has not returned is older than the agreed limit; uploads for its resource stay refused.
+        recovery: 'Confirm that the former worker (the hold''s Epoch) is gone, then POST /sonador/deletions/{id}/release-hold {"Epoch": ...}. Otherwise it is released by DeferredDelete.TakeoverHoldReleaseSeconds.'
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_hold_oldest_age_seconds{server="pacs-1"}
+    values: '0x60'
+  - series: sonador_deferred_limit{name="max_hold_age_seconds",server="pacs-1"}
+    values: 3600x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorTakeoverHoldOld
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_late_step_possible{deletion_job="j1",epoch="e9",job_state="purged",placed_at="2026-11-01T01:00:00+00:00",server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: SonadorPossibleLateStep
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        deletion_job: j1
+        epoch: e9
+        job_state: purged
+        placed_at: '2026-11-01T01:00:00+00:00'
+        server: pacs-1
+      exp_annotations:
+        summary: 'Deletion job j1 (purged): former worker e9 may have sent a deletion step after the takeover at 2026-11-01T01:00:00+00:00. The instances it names may have been deleted if they were stored
+          again; this is possible, not confirmed.'
+        recovery: 'GET /sonador/deletions/j1 and read the Step of the hold with Epoch e9 (instance identifiers); check whether they were uploaded again since the takeover. The alert has no expiry: it clears
+          when the former worker reports (LateStep sent or not-sent). If it never reports, the release has no acknowledgement for the record; it stays.'
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_late_steps_possible{server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: SonadorPossibleLateStep
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_guard_required{server="pacs-1"}
+    values: 1x60
+  - series: sonador_deletion_guard_installed{server="pacs-1"}
+    values: 1x60
+  - series: sonador_deletion_guard_enabled{server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SonadorDeletionGuardMissing
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        server: pacs-1
+      exp_annotations:
+        summary: The guard in the database is missing or disabled while deletion jobs are enabled or a job is open; no deferred request is accepted and no step is sent.
+        recovery: 'Read Installed, Version and Enabled on GET /sonador/deletions/guard and follow the matching procedure of "The guard" in config/orthanc/deferred-deletion.md. Installed and version 1 but
+          disabled: start an instance with Enable true. Missing, migrations not applied: reach Quiescent, then alembic upgrade head. Missing or another version with the migration recorded (index upgrade,
+          restore, DDL): a restart does not repair it; reach Quiescent and create it again as described. Confirm Installed, Version 1 and Enabled before deletion jobs resume.'
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_guard_required{server="pacs-1"}
+    values: '0x60'
+  - series: sonador_deletion_guard_installed{server="pacs-1"}
+    values: 1x60
+  - series: sonador_deletion_guard_enabled{server="pacs-1"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SonadorDeletionGuardMissing
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_guard_trips{server="pacs-1"}
+    values: 0x10 3x50
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorDeletionGuardTripped
+    exp_alerts:
+    - exp_labels:
+        severity: info
+        server: pacs-1
+      exp_annotations:
+        summary: The guard refused a write from a transaction that is not READ COMMITTED.
+        recovery: An Orthanc process on this database writes in another transaction mode, and its uploads are refused. Find the instance whose PostgreSQL.TransactionMode is not ReadCommitted, set it, and restart it. Uploads to a resource with an open job do not raise this count.
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_guard_trips{server="pacs-1"}
+    values: 3x60
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorDeletionGuardTripped
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_foreground_probe_seconds{server="pacs-1"}
+    values: 4x60
+  - series: sonador_deletion_jobs_open{server="pacs-1"}
+    values: 1x60
+  - series: sonador_deferred_limit{name="max_foreground_seconds",server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorForegroundSlowDuringRemoval
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: Foreground requests are slower than the agreed limit while removal runs.
+        recovery: 'Reduce removal load. At once: pause open deletion jobs (POST /sonador/deletions/{id}/pause). Fewer requests: RAISE the intervals, Sonador.DeferredDelete.ThrottleMs between steps and,
+          for queued object removal, deferred_delete_throttle_ms (the same value on every draining instance); lowering an interval raises the rate. Shorter steps: LOWER MaxStepInstances, or StepBudgetMs
+          (a lower budget also stops a job as storage-slow sooner). If one-instance steps are slow, move deletion jobs to a dedicated worker instance.'
+- interval: 1m
+  input_series:
+  - series: sonador_foreground_probe_seconds{server="pacs-1"}
+    values: 4x60
+  - series: sonador_deletion_jobs_open{server="pacs-1"}
+    values: '0x60'
+  - series: sonador_deferred_limit{name="max_foreground_seconds",server="pacs-1"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorForegroundSlowDuringRemoval
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_queue_length{server="pacs-1"}
+    values: 500x60
+  - series: sonador_deferred_limit{name="max_queue_length",server="pacs-1"}
+    values: 100x60
+  - series: s3_deferred_delete_queue_length{server="pacs-2"}
+    values: 500x60
+  - series: sonador_deferred_limit{name="max_queue_length",server="pacs-2"}
+    values: 1000x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorQueueLengthHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: The queue of queued object removal is longer than the agreed limit.
+        recovery: Check that a draining instance is up (deferred_delete_drain), that the pacing token exists (PacingBootstrapped) and that requests succeed (ConsecutiveRequestFailures). If removals arrive
+          faster than the interval allows, review deferred_delete_throttle_ms.
+- interval: 1m
+  input_series:
+  - series: sonador_foreground_probe_seconds{server="pacs-1"}
+    values: 4x60
+  - series: sonador_deferred_limit{name="max_foreground_seconds",server="pacs-1"}
+    values: 1x60
+  - series: sonador_deletion_jobs_open{server="pacs-1"}
+    values: '0x60'
+  - series: sonador_foreground_probe_seconds{server="pacs-2"}
+    values: 0.2x60
+  - series: sonador_deferred_limit{name="max_foreground_seconds",server="pacs-2"}
+    values: 1x60
+  - series: sonador_deletion_jobs_open{server="pacs-2"}
+    values: 5x60
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorForegroundSlowDuringRemoval
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_guard_required{server="pacs-1"}
+    values: 1x60
+  - series: sonador_deletion_guard_installed{server="pacs-1"}
+    values: 1x60
+  - series: sonador_deletion_guard_enabled{server="pacs-1"}
+    values: 1x60
+  - series: sonador_deletion_guard_required{server="pacs-2"}
+    values: '0x60'
+  - series: sonador_deletion_guard_installed{server="pacs-2"}
+    values: '0x60'
+  - series: sonador_deletion_guard_enabled{server="pacs-2"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SonadorDeletionGuardMissing
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: sonador_deletion_jobs_open{server="pacs-1"}
+    values: 150x60
+  - series: sonador_deferred_limit{name="max_open_jobs",server="pacs-1"}
+    values: 100x60
+  - series: sonador_deletion_jobs_open{server="pacs-2"}
+    values: 150x60
+  - series: sonador_deferred_limit{name="max_open_jobs",server="pacs-2"}
+    values: 100x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorOpenDeletionJobsHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: More deletion jobs are open than the agreed limit.
+        recovery: Check that a worker runs (Waiting) and that jobs progress; pause new deferred requests by lowering MaxOpenJobs if needed.
+    - exp_labels:
+        severity: warning
+        server: pacs-2
+      exp_annotations:
+        summary: More deletion jobs are open than the agreed limit.
+        recovery: Check that a worker runs (Waiting) and that jobs progress; pause new deferred requests by lowering MaxOpenJobs if needed.
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_failed{server="pacs-1",instance="exp-a"}
+    values: 3x60
+  - series: sonador_deferred_limit{name="max_failed_keys",server="pacs-1",instance="exp-a"}
+    values: '0x60'
+  - series: s3_deferred_delete_failed{server="pacs-1",instance="exp-b"}
+    values: 3x60
+  - series: sonador_deferred_limit{name="max_failed_keys",server="pacs-1",instance="exp-b"}
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SonadorFailedKeys
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        server: pacs-1
+      exp_annotations:
+        summary: Keys have failed permanently and stay in the bucket.
+        recovery: 'Check them with POST /s3/deferred-delete/keys/status, fix the cause (permissions, object lock), and return them with POST /s3/deferred-delete/failed/retry. A failed object stays in the
+          bucket until its cause is fixed. Storage reconciliation does not remove it on its own: an administrator has to request a report and confirm its removal, the object must meet the minimum age, the
+          removal can fail for the same cause, and the result has to be checked on the report.'
+- interval: 1m
+  input_series:
+  - series: sonador_storage_provider_active{hostname="a",epoch="e1",server="pacs-1",instance="exp-a"}
+    values: '0x60'
+  - series: sonador_storage_provider_active{hostname="a",epoch="e1",server="pacs-1",instance="exp-b"}
+    values: '0x60'
+  - series: sonador_storage_provider_active{hostname="a",epoch="e7",server="pacs-2"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SonadorStorageProviderInactive
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        server: pacs-1
+        hostname: a
+      exp_annotations:
+        summary: The storage provider is inactive on an instance; deferred requests and reconciliation are refused.
+        recovery: Read Reason on GET /sonador/storage for the instance (hybrid mode, two or no storage sections, an unknown naming option, a failed self-check). Correct its configuration or the store, and
+          confirm Active on every instance.
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_granted{server="pacs-1"}
+    values: '0x60'
+  - series: s3_deferred_delete_oldest_entry_age_seconds{server="pacs-1"}
+    values: 900x60
+  - series: s3_deferred_delete_queue_length{server="pacs-1"}
+    values: 10x60
+  - series: s3_deferred_delete_paced{server="pacs-1"}
+    values: 1x60
+  - series: s3_deferred_delete_pacing_bootstrapped{server="pacs-1"}
+    values: 1x60
+  - series: sonador_deferred_limit{name="max_grant_gap_seconds",server="pacs-1"}
+    values: 300x60
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SonadorPacingGrantStalled
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        server: pacs-1
+      exp_annotations:
+        summary: 'No pacing grant for longer than the agreed limit while the queue holds entries (with no grant recorded yet: the oldest entry is older than the limit).'
+        recovery: 'A lost token is replaced after deferred_delete_pacing_recovery. If PacingBootstrapped is false, bootstrap it (POST /s3/deferred-delete/pacing/bootstrap {}). If the token or the permit
+          was lost during a recovery, replace both with {"Replace": true}.'
+- interval: 1m
+  input_series:
+  - series: s3_deferred_delete_paced{server="pacs-1"}
+    values: '0x60'
+  - series: s3_deferred_delete_pacing_bootstrapped{server="pacs-1"}
+    values: '0x60'
+  - series: s3_deferred_delete_granted{server="pacs-1"}
+    values: '0x60'
+  - series: s3_deferred_delete_queue_length{server="pacs-1"}
+    values: 10x60
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SonadorPacingNotBootstrapped
+    exp_alerts: []
