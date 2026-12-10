@@ -1,0 +1,190 @@
+# Alerts for deferred resource deletion (oak-tree/medical-imaging/imaging-development-env#109).
+# The signals come from exporter.py, one exporter per imaging server; every series carries its server
+# label, every expression aggregates by server, and each signal is compared with the limit of the same
+# server. Two exporters for one server publish the same values, which the aggregations merge.
+# Thresholds are the agreed limits the operator supplies (sonador_deferred_limit{name=...}); an alert
+# whose limit is not supplied stays silent.
+# Each alert names its recovery; the full procedures are in config/orthanc/deferred-deletion.md.
+groups:
+- name: sonador-deferred-deletion
+  rules:
+
+  - alert: SonadorDeferredMonitoringFailing
+    expr: min by (server, source) (sonador_deferred_source_up) == 0
+    for: 10m
+    labels: {severity: critical}
+    annotations:
+      summary: 'The exporter cannot read {{ $labels.source }} of {{ $labels.server }}; the alerts that depend on it cannot fire.'
+      recovery: 'Read the exporter log for the answer (401/403: the token is not an administrator attached to the imaging server; 5xx: the plugin; 404 for an expected part: the part is not configured). For the database, check --database-url and its read access.'
+
+  - alert: SonadorDeferredMonitoringIncomplete
+    expr: min by (server, source) (sonador_deferred_source_complete) == 0
+    for: 15m
+    labels: {severity: warning}
+    annotations:
+      summary: 'The {{ $labels.source }} figures of {{ $labels.server }} are not complete: a list reached its cap of 1000, or the guard counts more open jobs than the list returned.'
+      recovery: 'Give the exporter --database-url (read only) for exact late-step records and ages. More than 1000 open jobs is more than one list answer holds; compare the count with MaxOpenJobs and check why jobs do not close.'
+
+  - alert: SonadorStorageProviderInactive
+    expr: min by (server, hostname) (sonador_storage_provider_active) == 0
+    for: 5m
+    labels: {severity: critical}
+    annotations:
+      summary: 'The storage provider is inactive on an instance; deferred requests and reconciliation are refused.'
+      recovery: 'Read Reason on GET /sonador/storage for the instance (hybrid mode, two or no storage sections, an unknown naming option, a failed self-check). Correct its configuration or the store, and confirm Active on every instance.'
+
+  - alert: SonadorStorageIdentitiesDisagree
+    expr: max by (server) (sonador_storage_identities_distinct) > 1
+    for: 5m
+    labels: {severity: critical}
+    annotations:
+      summary: 'Instances report different storage identities; deferred requests are refused and work bound to a store may wait.'
+      recovery: 'Compare Instances on GET /sonador/storage. Configure every instance for the same store; if the store was changed with work open, follow "Changing the store" in deferred-deletion.md.'
+
+  - alert: SonadorPacingIntervalsDisagree
+    expr: min by (server) (sonador_storage_intervals_agree) == 0
+    for: 15m
+    labels: {severity: warning}
+    annotations:
+      summary: 'Instances are configured with different provider pacing intervals; the largest is in force.'
+      recovery: 'Set Sonador.Storage ThrottleMs and ReadThrottleMs to the same values on every instance.'
+
+  - alert: SonadorDeferredWorkWaitingForStore
+    expr: sum by (server) (sonador_deletion_jobs_waiting{reason=~"no-worker|storage-inactive|storage-identity"}) > 0 or max by (server) (sonador_reconcile_runs{state="stopped", reason="storage-identity"}) > 0
+    for: 15m
+    labels: {severity: warning}
+    annotations:
+      summary: 'A deletion job or a reconciliation report waits because no live worker is configured for its store.'
+      recovery: 'Read Waiting on the job (GET /sonador/deletions) or the report. Give an instance that runs the worker the store the work is bound to (Storage.Identity), let the work end, and resume a stopped report with POST /sonador/storage/reconcile/{id}/resume.'
+
+  - alert: SonadorDeletionJobStoppedSlowStore
+    expr: max by (server) (sonador_deletion_jobs_failed{reason="storage-slow"}) > 0
+    labels: {severity: warning}
+    annotations:
+      summary: 'A deletion job stopped because three one-instance steps in a row overran StepBudgetMs.'
+      recovery: 'The store is too slow for deletion jobs on a serving instance. Check the store, then retry the job; if it recurs, run deletion jobs on a dedicated worker instance or use queued object removal (orthanc-s3).'
+
+  - alert: SonadorQueueLengthHigh
+    expr: max by (server) (s3_deferred_delete_queue_length) > on(server) max by (server) (sonador_deferred_limit{name="max_queue_length"})
+    for: 15m
+    labels: {severity: warning}
+    annotations:
+      summary: 'The queue of queued object removal is longer than the agreed limit.'
+      recovery: 'Check that a draining instance is up (deferred_delete_drain), that the pacing token exists (PacingBootstrapped) and that requests succeed (ConsecutiveRequestFailures). If removals arrive faster than the interval allows, review deferred_delete_throttle_ms.'
+
+  - alert: SonadorQueueEntryOld
+    expr: max by (server) (s3_deferred_delete_oldest_entry_age_seconds) > on(server) max by (server) (sonador_deferred_limit{name="max_queue_entry_age_seconds"})
+    for: 15m
+    labels: {severity: warning}
+    annotations:
+      summary: 'The oldest entry of the queue is older than the agreed limit.'
+      recovery: 'As for SonadorQueueLengthHigh. An entry for another bucket or endpoint is held, not removed (s3_deferred_delete_foreign_entries).'
+
+  - alert: SonadorPacingGrantStalled
+    expr: ((max by (server) (s3_deferred_delete_seconds_since_grant) > on(server) max by (server) (sonador_deferred_limit{name="max_grant_gap_seconds"})) or (max by (server) (s3_deferred_delete_granted) == 0 and on(server) max by (server) (s3_deferred_delete_oldest_entry_age_seconds) > on(server) max by (server) (sonador_deferred_limit{name="max_grant_gap_seconds"}))) and on(server) (max by (server) (s3_deferred_delete_queue_length) > 0) and on(server) (max by (server) (s3_deferred_delete_paced) == 1) and on(server) (max by (server) (s3_deferred_delete_pacing_bootstrapped) == 1)
+    for: 5m
+    labels: {severity: critical}
+    annotations:
+      summary: 'No pacing grant for longer than the agreed limit while the queue holds entries (with no grant recorded yet: the oldest entry is older than the limit).'
+      recovery: 'A lost token is replaced after deferred_delete_pacing_recovery. If PacingBootstrapped is false, bootstrap it (POST /s3/deferred-delete/pacing/bootstrap {}). If the token or the permit was lost during a recovery, replace both with {"Replace": true}.'
+
+  - alert: SonadorPacingNotBootstrapped
+    expr: max by (server) (s3_deferred_delete_paced) == 1 and on(server) max by (server) (s3_deferred_delete_pacing_bootstrapped) == 0 and on(server) max by (server) (s3_deferred_delete_queue_length) > 0
+    for: 10m
+    labels: {severity: critical}
+    annotations:
+      summary: 'Queued object removal runs in paced mode with entries queued, but the pacing token was never created; nothing drains.'
+      recovery: 'Create the token once for the deployment: POST /s3/deferred-delete/pacing/bootstrap {}.'
+
+  - alert: SonadorPacingTokenRecovered
+    expr: max by (server) (increase(s3_deferred_delete_recoveries[1h])) > 0
+    labels: {severity: info}
+    annotations:
+      summary: 'A drainer replaced a lost pacing token.'
+      recovery: 'None needed if draining resumed. Find the instance that held the token in the log and confirm it has stopped; it is listed in DisplacedHolders until its request returns.'
+
+  - alert: SonadorDisplacedHolderOutstanding
+    expr: max by (server) (s3_deferred_delete_displaced_holders) > 0
+    for: 1h
+    labels: {severity: warning}
+    annotations:
+      summary: 'A process stopped while holding the pacing token is still listed; it may send one request when it resumes.'
+      recovery: 'Confirm the process is gone, then clear its record with POST /s3/deferred-delete/pacing/holders/clear {"Processes": [...]}.'
+
+  - alert: SonadorRecoveryPermitMissing
+    expr: max by (server) (s3_deferred_delete_pacing_bootstrapped) == 1 and on(server) max by (server) (s3_deferred_delete_recovery_permit) == 0
+    for: 10m
+    labels: {severity: critical}
+    annotations:
+      summary: 'The recovery permit of the pacing token is missing; a lost token would not be replaced automatically.'
+      recovery: 'Replace the token and the permit with POST /s3/deferred-delete/pacing/bootstrap {"Replace": true}.'
+
+  - alert: SonadorDeleteRequestsFailing
+    expr: max by (server) (s3_deferred_delete_consecutive_request_failures) > on(server) max by (server) (sonador_deferred_limit{name="max_consecutive_request_failures"})
+    for: 10m
+    labels: {severity: critical}
+    annotations:
+      summary: 'DeleteObjects requests fail one after another; the queue does not drain.'
+      recovery: 'Read LastRequestError on GET /s3/deferred-delete/status. Check the bucket, the endpoint and the credential (s3:DeleteObject).'
+
+  - alert: SonadorFailedKeys
+    expr: max by (server) (s3_deferred_delete_failed) > on(server) max by (server) (sonador_deferred_limit{name="max_failed_keys"})
+    for: 15m
+    labels: {severity: warning}
+    annotations:
+      summary: 'Keys have failed permanently and stay in the bucket.'
+      recovery: 'Check them with POST /s3/deferred-delete/keys/status, fix the cause (permissions, object lock), and return them with POST /s3/deferred-delete/failed/retry. A failed object stays in the bucket until its cause is fixed. Storage reconciliation does not remove it on its own: an administrator has to request a report and confirm its removal, the object must meet the minimum age, the removal can fail for the same cause, and the result has to be checked on the report.'
+
+  - alert: SonadorOpenDeletionJobsHigh
+    expr: max by (server) (sonador_deletion_jobs_open) > on(server) max by (server) (sonador_deferred_limit{name="max_open_jobs"})
+    for: 15m
+    labels: {severity: warning}
+    annotations:
+      summary: 'More deletion jobs are open than the agreed limit.'
+      recovery: 'Check that a worker runs (Waiting) and that jobs progress; pause new deferred requests by lowering MaxOpenJobs if needed.'
+
+  - alert: SonadorDeletionJobOld
+    expr: max by (server) (sonador_deletion_job_oldest_age_seconds) > on(server) max by (server) (sonador_deferred_limit{name="max_job_age_seconds"})
+    for: 15m
+    labels: {severity: warning}
+    annotations:
+      summary: 'The oldest open deletion job is older than the agreed limit.'
+      recovery: 'Read the job''s State, Waiting, ErrorDescription and Holds. Resume, retry or resolve it; a job that keeps refusing uploads for its resource has to reach purged or be cancelled.'
+
+  - alert: SonadorTakeoverHoldOld
+    expr: max by (server) (sonador_deletion_hold_oldest_age_seconds) > on(server) max by (server) (sonador_deferred_limit{name="max_hold_age_seconds"})
+    for: 15m
+    labels: {severity: warning}
+    annotations:
+      summary: 'A takeover hold whose former worker has not returned is older than the agreed limit; uploads for its resource stay refused.'
+      recovery: 'Confirm that the former worker (the hold''s Epoch) is gone, then POST /sonador/deletions/{id}/release-hold {"Epoch": ...}. Otherwise it is released by DeferredDelete.TakeoverHoldReleaseSeconds.'
+
+  - alert: SonadorPossibleLateStep
+    expr: max by (server, deletion_job, epoch, job_state, placed_at) (sonador_deletion_late_step_possible) > 0
+    labels: {severity: warning}
+    annotations:
+      summary: 'Deletion job {{ $labels.deletion_job }} ({{ $labels.job_state }}): former worker {{ $labels.epoch }} may have sent a deletion step after the takeover at {{ $labels.placed_at }}. The instances it names may have been deleted if they were stored again; this is possible, not confirmed.'
+      recovery: 'GET /sonador/deletions/{{ $labels.deletion_job }} and read the Step of the hold with Epoch {{ $labels.epoch }} (instance identifiers); check whether they were uploaded again since the takeover. The alert has no expiry: it clears when the former worker reports (LateStep sent or not-sent). If it never reports, the release has no acknowledgement for the record; it stays.'
+
+  - alert: SonadorDeletionGuardMissing
+    expr: max by (server) (sonador_deletion_guard_required) == 1 and on(server) (min by (server) (sonador_deletion_guard_installed) == 0 or min by (server) (sonador_deletion_guard_enabled) == 0)
+    for: 5m
+    labels: {severity: critical}
+    annotations:
+      summary: 'The guard in the database is missing or disabled while deletion jobs are enabled or a job is open; no deferred request is accepted and no step is sent.'
+      recovery: 'Read Installed, Version and Enabled on GET /sonador/deletions/guard and follow the matching procedure of "The guard" in config/orthanc/deferred-deletion.md. Installed and version 1 but disabled: start an instance with Enable true. Missing, migrations not applied: reach Quiescent, then alembic upgrade head. Missing or another version with the migration recorded (index upgrade, restore, DDL): a restart does not repair it; reach Quiescent and create it again as described. Confirm Installed, Version 1 and Enabled before deletion jobs resume.'
+
+  - alert: SonadorDeletionGuardTripped
+    expr: max by (server) (increase(sonador_deletion_guard_trips[30m])) > 0
+    labels: {severity: info}
+    annotations:
+      summary: 'The guard refused a write from a transaction that is not READ COMMITTED.'
+      recovery: 'An Orthanc process on this database writes in another transaction mode, and its uploads are refused. Find the instance whose PostgreSQL.TransactionMode is not ReadCommitted, set it, and restart it. Uploads to a resource with an open job do not raise this count.'
+
+  - alert: SonadorForegroundSlowDuringRemoval
+    expr: (max by (server) (sonador_foreground_probe_seconds) > on(server) max by (server) (sonador_deferred_limit{name="max_foreground_seconds"})) and on(server) (max by (server) (sonador_deletion_jobs_open) > 0 or max by (server) (s3_deferred_delete_queue_length) > 0)
+    for: 10m
+    labels: {severity: warning}
+    annotations:
+      summary: 'Foreground requests are slower than the agreed limit while removal runs.'
+      recovery: 'Reduce removal load. At once: pause open deletion jobs (POST /sonador/deletions/{id}/pause). Fewer requests: RAISE the intervals, Sonador.DeferredDelete.ThrottleMs between steps and, for queued object removal, deferred_delete_throttle_ms (the same value on every draining instance); lowering an interval raises the rate. Shorter steps: LOWER MaxStepInstances, or StepBudgetMs (a lower budget also stops a job as storage-slow sooner). If one-instance steps are slow, move deletion jobs to a dedicated worker instance.'

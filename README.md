@@ -152,6 +152,7 @@ In the `docker/mlflow` subfolder of the repository, instructions can be found on
 ## Integration Guides
 
 Platform engineering:
+* [Deferred Resource Deletion: Configuration and Rollout](config/orthanc/deferred-deletion.md). The configuration keys, example configurations for each supported storage plugin, deployment checks, the rollout order, how to disable each part, and the alerts (`monitoring/deferred-deletion/`) of deferred resource deletion and storage reconciliation.
 * [Airflow Remote Logging Using S3 Object Storage](https://www.oak-tree.tech/blog/airflow-remote-logging-s3). When running in cloud or container orchestration environments, the default logging configuration for Airflow can result in data loss. This article describes how to configure remote logging to S3 compatible storage.
 
 Security and identity:

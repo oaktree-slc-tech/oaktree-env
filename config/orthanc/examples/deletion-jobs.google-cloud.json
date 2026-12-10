@@ -1,0 +1,49 @@
+{
+  "_comment": "Deletion jobs with the Orthanc Team Google Cloud Storage plugin (start the container with GOOGLE_CLOUD_STORAGE_PLUGIN_ENABLED=true; the S3 section is removed). Replace the service account file and bucket with those of the deployment.",
+  "S3": null,
+  "GoogleCloudStorage": {
+    "ServiceAccountFile": "/run/secrets/gcs-service-account.json",
+    "BucketName": "images",
+    "StorageStructure": "flat",
+    "HybridMode": "Disabled"
+  },
+  "Sonador": {
+    "DeferredDelete": {
+      "Enable": true,
+      "Worker": "inprocess",
+      "StepBudgetMs": 2000,
+      "ThrottleMs": 1000,
+      "MaxRunningJobs": 1,
+      "MaxOpenJobs": 100,
+      "MaxJobAgeSeconds": 604800,
+      "OwnershipSeconds": 60,
+      "BarrierRefreshSeconds": 10,
+      "BarrierMaxAgeSeconds": 30,
+      "MaxPendingObjects": 1000000,
+      "MaxStepInstances": 50,
+      "PurgeGraceSeconds": 900,
+      "StorageMaxAttempts": 10
+    },
+    "Storage": {
+      "ThrottleMs": 200,
+      "ReadThrottleMs": 20,
+      "RequestTimeoutSeconds": 30,
+      "SelfCheckSeconds": 300,
+      "ReconcileMinimumAgeSeconds": 86400
+    }
+  },
+  "PostgreSQL": {
+    "TransactionMode": "ReadCommitted"
+  },
+  "_plugins": "The image always ships the orthanc-s3 library in /usr/share/orthanc/plugins, and it refuses to start without an S3 section. The plugins are therefore listed one by one, without libOrthancS3Storage.so. Keep the list in step with the plugins the deployment enables.",
+  "Plugins": [
+    "/usr/share/orthanc/plugins/libOrthancAuthorization.so",
+    "/usr/share/orthanc/plugins/libOrthancDicomWeb.so",
+    "/usr/share/orthanc/plugins/libOrthancExplorer2.so",
+    "/usr/share/orthanc/plugins/libOrthancGdcm.so",
+    "/usr/share/orthanc/plugins/libOrthancGoogleCloudStorage.so",
+    "/usr/share/orthanc/plugins/libOrthancPostgreSQLIndex.so",
+    "/usr/share/orthanc/plugins/libOrthancPostgreSQLStorage.so",
+    "/usr/share/orthanc/plugins/libOrthancPython.so"
+  ]
+}

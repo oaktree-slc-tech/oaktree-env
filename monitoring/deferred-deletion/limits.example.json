@@ -1,0 +1,12 @@
+{
+  "_comment": "Agreed service limits for one deployment. Replace every null with the value agreed for that deployment (oak-tree/medical-imaging/imaging-development-env#107 sets the baseline). A null limit leaves its alert silent.",
+  "max_open_jobs": null,
+  "max_job_age_seconds": null,
+  "max_hold_age_seconds": null,
+  "max_queue_length": null,
+  "max_queue_entry_age_seconds": null,
+  "max_grant_gap_seconds": null,
+  "max_failed_keys": null,
+  "max_consecutive_request_failures": null,
+  "max_foreground_seconds": null
+}

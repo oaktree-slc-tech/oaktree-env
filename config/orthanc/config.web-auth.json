@@ -22,7 +22,13 @@
     "aws_region": "us-east-1",
     "s3_endpoint": "http://object-storage:9000",
     "s3_bucket": "images",
-    "implementation": "transfer_manager"
+    "implementation": "transfer_manager",
+    "deferred_delete": false,
+    "deferred_delete_drain": true,
+    "deferred_delete_batch_size": 1000,
+    "deferred_delete_throttle_ms": 1000,
+    "deferred_delete_max_attempts": 10,
+    "deferred_delete_request_timeout": 30
   },
   "PostgreSQL": {
     "EnableIndex": true,
